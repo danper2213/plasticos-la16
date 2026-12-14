@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CreditCard,
   LayoutDashboard,
+  Cylinder,
   Package,
   PackageX,
   Receipt,
@@ -249,6 +250,18 @@ export default async function DashboardPage() {
                 <span className="block text-sm font-semibold">Inventario</span>
                 <span className="mt-0.5 block text-sm text-muted-foreground">
                   Ver cuánto hay de cada producto.
+                </span>
+              </span>
+            </Link>
+            <Link
+              href="/dashboard/precortes"
+              className="flex items-start gap-3 rounded-xl border border-border p-4 transition-colors hover:bg-muted/50"
+            >
+              <Cylinder className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
+              <span>
+                <span className="block text-sm font-semibold">Precortes</span>
+                <span className="mt-0.5 block text-sm text-muted-foreground">
+                  Rollos por medida, peso y capital.
                 </span>
               </span>
             </Link>
