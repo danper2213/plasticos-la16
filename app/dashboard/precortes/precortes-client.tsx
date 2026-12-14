@@ -131,6 +131,7 @@ function PrecortesBoard({ initial }: { initial: PrecutBoard }) {
   const [width, setWidth] = React.useState("20");
   const [height, setHeight] = React.useState("30");
   const [measureToDelete, setMeasureToDelete] = React.useState<PrecutMeasure | null>(null);
+  const [measureFilter, setMeasureFilter] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     setBoard(initial);
@@ -140,6 +141,14 @@ function PrecortesBoard({ initial }: { initial: PrecutBoard }) {
     const rolls = board.measures.flatMap((measure) => measure.rolls);
     return sumRolls(rolls, board.pricePerKg);
   }, [board]);
+
+  const selectedMeasureId =
+    measureFilter && board.measures.some((measure) => measure.id === measureFilter)
+      ? measureFilter
+      : null;
+  const visibleMeasures = selectedMeasureId
+    ? board.measures.filter((measure) => measure.id === selectedMeasureId)
+    : board.measures;
 
   async function run(key: string, task: () => Promise<boolean | void>) {
     setPending(key);
@@ -183,6 +192,7 @@ function PrecortesBoard({ initial }: { initial: PrecutBoard }) {
         return;
       }
       setBoard((prev) => ({ ...prev, measures: [...prev.measures, result.measure] }));
+      setMeasureFilter(result.measure.id);
       setComposerOpen(false);
       toast.success(`Medida ${formatMeasureTitle(result.measure.label)} lista.`);
     });
@@ -235,6 +245,12 @@ function PrecortesBoard({ initial }: { initial: PrecutBoard }) {
         </Metric>
       </section>
 
+      <MeasureFilter
+        measures={board.measures}
+        selectedId={selectedMeasureId}
+        onSelect={setMeasureFilter}
+      />
+
       <AnimatePresence initial={false}>
         {composerOpen ? (
           <motion.form
@@ -272,7 +288,7 @@ function PrecortesBoard({ initial }: { initial: PrecutBoard }) {
       </AnimatePresence>
 
       <section className="grid gap-4 xl:grid-cols-2">
-        {board.measures.map((measure) => (
+        {visibleMeasures.map((measure) => (
           <MeasureCard
             key={measure.id}
             measure={measure}
@@ -403,6 +419,63 @@ function PrecortesBoard({ initial }: { initial: PrecutBoard }) {
         </AlertDialogContent>
       </AlertDialog>
     </>
+  );
+}
+
+function MeasureFilter({
+  measures,
+  selectedId,
+  onSelect,
+}: {
+  measures: PrecutMeasure[];
+  selectedId: string | null;
+  onSelect: (measureId: string | null) => void;
+}) {
+  if (measures.length === 0) return null;
+
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrar por medida">
+      <button
+        type="button"
+        aria-pressed={selectedId == null}
+        onClick={() => onSelect(null)}
+        className={cn(
+          "rounded-full border px-3 py-1.5 text-sm font-medium transition-colors",
+          selectedId == null
+            ? "border-primary bg-primary text-primary-foreground shadow-sm"
+            : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
+        )}
+      >
+        Todas
+      </button>
+      {measures.map((measure) => {
+        const selected = selectedId === measure.id;
+        return (
+          <button
+            key={measure.id}
+            type="button"
+            aria-pressed={selected}
+            onClick={() => onSelect(selected ? null : measure.id)}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors",
+              selected
+                ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                : "border-border bg-card text-foreground hover:bg-muted"
+            )}
+          >
+            {formatMeasureTitle(measure.label)}
+            <span
+              className={cn(
+                "rounded-full px-1.5 text-xs tabular-nums",
+                selected ? "bg-primary-foreground/20" : "bg-muted text-muted-foreground"
+              )}
+            >
+              {measure.rolls.length}
+            </span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
