@@ -8,6 +8,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { toast } from "sonner";
 import {
   Check,
+  CircleMinus,
   Cylinder,
   Pencil,
   Plus,
@@ -661,15 +662,15 @@ function RollTile({
           retiring ? "border-foreground/25" : "border-border"
         )}
       >
-        <div className="flex items-start gap-3 px-3 py-3">
+        <div className="flex items-center gap-3 px-3.5 py-3.5">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
             {index}
           </span>
-          <div className="relative min-w-0 flex-1 py-0.5">
+          <div className="relative min-w-0 flex-1">
             <span className="block text-lg font-semibold leading-none tracking-tight">
               {formatKg(roll.weightKg)}
             </span>
-            <span className="mt-1 block text-xs text-muted-foreground">
+            <span className="mt-1.5 block text-xs text-muted-foreground">
               {pricePerKg > 0 ? formatCop(capital) : "Capital pendiente del valor del kilo"}
             </span>
             {retiring ? (
@@ -686,24 +687,6 @@ function RollTile({
                 }}
               />
             ) : null}
-          </div>
-          <div className="flex shrink-0 flex-col gap-1 sm:flex-row">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={retiring || busy}
-              onClick={() => {
-                setDraft(weightInputValue(roll.weightKg));
-                setEditing((open) => !open);
-              }}
-            >
-              <Pencil className="size-3.5" aria-hidden />
-              Editar producto
-            </Button>
-            <Button type="button" variant="ghost" size="sm" disabled={retiring || busy} onClick={beginBaja}>
-              Dar de baja
-            </Button>
           </div>
         </div>
         <AnimatePresence initial={false}>
@@ -726,21 +709,67 @@ function RollTile({
                 setEditing(false);
               }}
             >
-              <div className="flex gap-2 border-t border-border px-3 py-3">
-                <Input
-                  inputMode="decimal"
-                  aria-label="Peso del producto"
-                  value={draft}
-                  disabled={busy}
-                  onChange={(event) => setDraft(event.target.value)}
-                  autoFocus
-                />
-                <Button type="submit" size="sm" disabled={busy}>
-                  Guardar
-                </Button>
+              <div className="space-y-2 border-t border-border/80 bg-muted/40 px-3 py-3">
+                <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">
+                  Peso del rollo
+                  <Input
+                    inputMode="decimal"
+                    aria-label="Peso del producto"
+                    value={draft}
+                    disabled={busy}
+                    onChange={(event) => setDraft(event.target.value)}
+                    autoFocus
+                    className="bg-background"
+                  />
+                </label>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="flex-1"
+                    disabled={busy}
+                    onClick={() => setEditing(false)}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button type="submit" size="sm" className="flex-1" disabled={busy}>
+                    Guardar
+                  </Button>
+                </div>
               </div>
             </motion.form>
-          ) : null}
+          ) : (
+            <motion.div
+              key="actions"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="grid grid-cols-2 border-t border-border/80"
+            >
+              <button
+                type="button"
+                disabled={retiring || busy}
+                onClick={() => {
+                  setDraft(weightInputValue(roll.weightKg));
+                  setEditing(true);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 px-2 py-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-sky-500/10 hover:text-sky-800 disabled:pointer-events-none disabled:opacity-40 dark:text-zinc-300 dark:hover:bg-sky-500/15 dark:hover:text-sky-200"
+              >
+                <Pencil className="size-3.5" aria-hidden />
+                Editar
+              </button>
+              <button
+                type="button"
+                disabled={retiring || busy}
+                onClick={beginBaja}
+                className="inline-flex items-center justify-center gap-1.5 border-l border-border/80 px-2 py-2.5 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-500/10 disabled:pointer-events-none disabled:opacity-40 dark:text-rose-300"
+              >
+                <CircleMinus className="size-3.5" aria-hidden />
+                Dar de baja
+              </button>
+            </motion.div>
+          )}
         </AnimatePresence>
       </div>
     </motion.li>
