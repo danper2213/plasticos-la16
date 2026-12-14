@@ -8,6 +8,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { toast } from "sonner";
 import {
   Check,
+  ChevronDown,
   CircleMinus,
   Cylinder,
   Pencil,
@@ -293,6 +294,7 @@ function PrecortesBoard({ initial }: { initial: PrecutBoard }) {
             key={measure.id}
             measure={measure}
             pricePerKg={board.pricePerKg}
+            expanded={selectedMeasureId === measure.id}
             pending={pending}
             onAddRoll={(weightKg) =>
               run(`add:${measure.id}`, async () => {
@@ -523,6 +525,7 @@ function PriceField({
 function MeasureCard({
   measure,
   pricePerKg,
+  expanded,
   pending,
   onAddRoll,
   onCorrect,
@@ -532,6 +535,7 @@ function MeasureCard({
 }: {
   measure: PrecutMeasure;
   pricePerKg: number;
+  expanded: boolean;
   pending: string | null;
   onAddRoll: (weightKg: number) => Promise<boolean | void>;
   onCorrect: (rollId: string, weightKg: number) => Promise<boolean | void>;
@@ -540,8 +544,13 @@ function MeasureCard({
   onAskDelete: () => void;
 }) {
   const [weight, setWeight] = React.useState("");
+  const [open, setOpen] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const totals = sumRolls(measure.rolls, pricePerKg);
+
+  React.useEffect(() => {
+    if (expanded) setOpen(true);
+  }, [expanded]);
   const draftKg = parseKgInput(weight);
 
   async function submitRoll(event: React.FormEvent) {
@@ -560,15 +569,27 @@ function MeasureCard({
   return (
     <Card className="border-border/80 shadow-sm">
       <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
-        <div>
-          <CardTitle className="text-3xl font-black tracking-tight">
-            {formatMeasureTitle(measure.label)}
-          </CardTitle>
-          <CardDescription className="mt-1">
-            {totals.count} {totals.count === 1 ? "rollo" : "rollos"} · {formatKg(totals.weightKg)} ·{" "}
-            {pricePerKg > 0 ? formatCop(totals.capital) : "sin valor de capital"}
-          </CardDescription>
-        </div>
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-start gap-3 text-left"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <ChevronDown
+            className={cn("mt-1.5 size-5 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")}
+            aria-hidden
+          />
+          <span className="min-w-0">
+            <CardTitle className="text-3xl font-black tracking-tight">
+              {formatMeasureTitle(measure.label)}
+            </CardTitle>
+            <CardDescription className="mt-1">
+              {totals.count} {totals.count === 1 ? "rollo" : "rollos"} · {formatKg(totals.weightKg)} ·{" "}
+              {pricePerKg > 0 ? formatCop(totals.capital) : "sin valor de capital"}
+              <span className="mt-1 block font-medium text-foreground/80">{open ? "Cerrar" : "Mostrar"}</span>
+            </CardDescription>
+          </span>
+        </button>
         <Button
           type="button"
           variant="ghost"
@@ -579,7 +600,17 @@ function MeasureCard({
           <Trash2 className="size-4" />
         </Button>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <AnimatePresence initial={false}>
+      {open ? (
+      <motion.div
+        key="rolls"
+        initial={{ height: 0, opacity: 0 }}
+        animate={{ height: "auto", opacity: 1 }}
+        exit={{ height: 0, opacity: 0 }}
+        transition={{ duration: 0.22, ease: "easeOut" }}
+        className="overflow-hidden"
+      >
+      <CardContent className="space-y-4 pt-0">
         {measure.rolls.length === 0 ? (
           <p className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">
             Todavía no hay rollos. En el papel cada uno tiene su peso: anótalo aquí y queda su capital.
@@ -630,6 +661,9 @@ function MeasureCard({
           )}
         </form>
       </CardContent>
+      </motion.div>
+      ) : null}
+      </AnimatePresence>
     </Card>
   );
 }
