@@ -25,6 +25,7 @@ import {
   ScanLine,
   ScanBarcode,
   ClipboardList,
+  Cylinder,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useNavigationGuardClick } from "@/components/layout/navigation-guard";
@@ -73,6 +74,7 @@ const navItems: NavItem[] = [
   { href: "/kiosco", label: "Kiosco", icon: ScanBarcode, roles: ["admin", "employee"] },
   { href: "/dashboard/cotizaciones", label: "Cotizaciones", icon: FileText, roles: ["admin", "employee"] },
   { href: "/dashboard/inventory", label: "Inventario", icon: Warehouse, roles: ["admin", "employee"] },
+  { href: "/dashboard/precortes", label: "Precortes", icon: Cylinder, roles: ["admin", "employee"] },
   { href: "/dashboard/receivables", label: "Cuentas por Cobrar", icon: Receipt, roles: ["admin", "employee"] },
   {
     label: "Página Web",
