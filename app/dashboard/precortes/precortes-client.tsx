@@ -4,12 +4,12 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { toast } from "sonner";
 import {
   Check,
   Cylinder,
-  Minus,
+  Pencil,
   Plus,
   RotateCcw,
   Scale,
@@ -36,7 +36,6 @@ import {
   createPrecutMeasure,
   createPrecutRoll,
   deletePrecutMeasure,
-  discountPrecutRoll,
   liquidatePrecutRoll,
   restorePrecutRoll,
   setPrecutPricePerKg,
@@ -130,11 +129,7 @@ function PrecortesBoard({ initial }: { initial: PrecutBoard }) {
   const [composerOpen, setComposerOpen] = React.useState(false);
   const [width, setWidth] = React.useState("20");
   const [height, setHeight] = React.useState("30");
-  const [confirm, setConfirm] = React.useState<
-    | { kind: "roll"; roll: PrecutRoll; label: string }
-    | { kind: "measure"; measure: PrecutMeasure }
-    | null
-  >(null);
+  const [measureToDelete, setMeasureToDelete] = React.useState<PrecutMeasure | null>(null);
 
   React.useEffect(() => {
     setBoard(initial);
@@ -197,7 +192,7 @@ function PrecortesBoard({ initial }: { initial: PrecutBoard }) {
       <DashboardPageHeader
         title="Precortes"
         icon={Cylinder}
-        description="Cada rollo queda en su medida, con su peso. El capital es ese peso por el valor del kilo: al descontar o liquidar, sale del inventario."
+        description="Cada rollo queda en su medida, con su peso. El capital es ese peso por el valor del kilo. Al darlo de baja, sale del stock."
         actions={
           <Button type="button" onClick={() => setComposerOpen((open) => !open)}>
             <Plus className="size-4" aria-hidden />
@@ -303,7 +298,7 @@ function PrecortesBoard({ initial }: { initial: PrecutBoard }) {
                 const result = await updatePrecutRollWeight({ rollId, weightKg });
                 if (!result.success) {
                   toast.error(result.error);
-                  return;
+                  return false;
                 }
                 setBoard((prev) => ({
                   ...prev,
@@ -314,42 +309,31 @@ function PrecortesBoard({ initial }: { initial: PrecutBoard }) {
                     ),
                   })),
                 }));
-                toast.success("Peso corregido.");
+                toast.success("Producto actualizado.");
+                return true;
               })
             }
-            onDiscount={(rollId, usedKg) =>
-              run(`roll:${rollId}`, async () => {
-                const result = await discountPrecutRoll({ rollId, usedKg });
-                if (!result.success) {
-                  toast.error(result.error);
-                  return;
-                }
-                if (result.kind === "partial") {
-                  setBoard((prev) => ({
-                    ...prev,
-                    measures: prev.measures.map((item) => ({
-                      ...item,
-                      rolls: item.rolls.map((roll) =>
-                        roll.id === rollId ? { ...roll, weightKg: result.weightKg } : roll
-                      ),
-                    })),
-                  }));
-                  toast.success("Peso descontado. El capital bajó con esos kilos.");
-                  return;
-                }
-                setBoard((prev) => ({
-                  ...prev,
-                  liquidations: [result.liquidation, ...prev.liquidations].slice(0, 12),
-                  measures: prev.measures.map((item) => ({
-                    ...item,
-                    rolls: item.rolls.filter((roll) => roll.id !== rollId),
-                  })),
-                }));
-                toast.success("Rollo liquidado. Ya no queda peso.");
-              })
-            }
-            onAskLiquidate={(roll) => setConfirm({ kind: "roll", roll, label: measure.label })}
-            onAskDelete={() => setConfirm({ kind: "measure", measure })}
+            onDarDeBaja={async (roll) => {
+              const result = await liquidatePrecutRoll(roll.id);
+              if (!result.success) {
+                toast.error(result.error);
+                return null;
+              }
+              return result.liquidation;
+            }}
+            onBajaCommitted={(rollId, liquidation) => {
+              setBoard((prev) => ({
+                ...prev,
+                liquidations: [liquidation, ...prev.liquidations].slice(0, 12),
+                measures: prev.measures.map((item) => ({
+                  ...item,
+                  rolls: item.rolls.filter((roll) => roll.id !== rollId),
+                })),
+              }));
+              router.refresh();
+              toast.success("Rollo dado de baja.");
+            }}
+            onAskDelete={() => setMeasureToDelete(measure)}
           />
         ))}
       </section>
@@ -378,65 +362,41 @@ function PrecortesBoard({ initial }: { initial: PrecutBoard }) {
         }
       />
 
-      <AlertDialog open={confirm != null} onOpenChange={(open) => !open && setConfirm(null)}>
+      <AlertDialog open={measureToDelete != null} onOpenChange={(open) => !open && setMeasureToDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {confirm?.kind === "roll"
-                ? `Liquidar rollo de ${formatKg(confirm.roll.weightKg)}`
-                : confirm?.kind === "measure"
-                  ? `Quitar la medida ${formatMeasureTitle(confirm.measure.label)}`
-                  : ""}
+              {measureToDelete
+                ? `Quitar la medida ${formatMeasureTitle(measureToDelete.label)}`
+                : ""}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {confirm?.kind === "roll"
-                ? `Sale del inventario ${formatKg(confirm.roll.weightKg)} de ${formatMeasureTitle(confirm.label)}. El capital que se liquida es ${formatCop(rollCapital(confirm.roll.weightKg, board.pricePerKg))}.`
-                : "Solo se puede quitar si no tiene rollos activos. También se borra el historial liquidado de esta medida."}
+              Solo se puede quitar si no tiene rollos activos. También se borra el historial dado de baja de esta medida.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                if (!confirm) return;
-                if (confirm.kind === "roll") {
-                  const rollId = confirm.roll.id;
-                  void run(`roll:${rollId}`, async () => {
-                    const result = await liquidatePrecutRoll(rollId);
-                    if (!result.success) {
-                      toast.error(result.error);
-                      return;
-                    }
-                    setBoard((prev) => ({
-                      ...prev,
-                      liquidations: [result.liquidation, ...prev.liquidations].slice(0, 12),
-                      measures: prev.measures.map((item) => ({
-                        ...item,
-                        rolls: item.rolls.filter((roll) => roll.id !== rollId),
-                      })),
-                    }));
-                    toast.success("Rollo liquidado.");
-                  });
-                } else {
-                  const measure = confirm.measure;
-                  void run(`delete:${measure.id}`, async () => {
-                    const result = await deletePrecutMeasure(measure.id);
-                    if (!result.success) {
-                      toast.error(result.error);
-                      return;
-                    }
-                    setBoard((prev) => ({
-                      ...prev,
-                      measures: prev.measures.filter((item) => item.id !== measure.id),
-                      liquidations: prev.liquidations.filter((item) => item.measureLabel !== measure.label),
-                    }));
-                    toast.success("Medida eliminada.");
-                  });
-                }
-                setConfirm(null);
+                if (!measureToDelete) return;
+                const measure = measureToDelete;
+                void run(`delete:${measure.id}`, async () => {
+                  const result = await deletePrecutMeasure(measure.id);
+                  if (!result.success) {
+                    toast.error(result.error);
+                    return;
+                  }
+                  setBoard((prev) => ({
+                    ...prev,
+                    measures: prev.measures.filter((item) => item.id !== measure.id),
+                    liquidations: prev.liquidations.filter((item) => item.measureLabel !== measure.label),
+                  }));
+                  toast.success("Medida eliminada.");
+                });
+                setMeasureToDelete(null);
               }}
             >
-              {confirm?.kind === "measure" ? "Quitar medida" : "Liquidar"}
+              Quitar medida
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -492,21 +452,20 @@ function MeasureCard({
   pending,
   onAddRoll,
   onCorrect,
-  onDiscount,
-  onAskLiquidate,
+  onDarDeBaja,
+  onBajaCommitted,
   onAskDelete,
 }: {
   measure: PrecutMeasure;
   pricePerKg: number;
   pending: string | null;
   onAddRoll: (weightKg: number) => Promise<boolean | void>;
-  onCorrect: (rollId: string, weightKg: number) => void;
-  onDiscount: (rollId: string, usedKg: number) => void;
-  onAskLiquidate: (roll: PrecutRoll) => void;
+  onCorrect: (rollId: string, weightKg: number) => Promise<boolean | void>;
+  onDarDeBaja: (roll: PrecutRoll) => Promise<PrecutLiquidation | null>;
+  onBajaCommitted: (rollId: string, liquidation: PrecutLiquidation) => void;
   onAskDelete: () => void;
 }) {
   const [weight, setWeight] = React.useState("");
-  const [openRoll, setOpenRoll] = React.useState<string | null>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const totals = sumRolls(measure.rolls, pricePerKg);
   const draftKg = parseKgInput(weight);
@@ -555,25 +514,16 @@ function MeasureCard({
           <ul className="grid gap-2 sm:grid-cols-2">
             <AnimatePresence initial={false}>
               {measure.rolls.map((roll, index) => (
-                <motion.li
+                <RollTile
                   key={roll.id}
-                  layout
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.96 }}
-                >
-                  <RollTile
-                    index={index + 1}
-                    roll={roll}
-                    pricePerKg={pricePerKg}
-                    open={openRoll === roll.id}
-                    busy={pending === `roll:${roll.id}`}
-                    onToggle={() => setOpenRoll((current) => (current === roll.id ? null : roll.id))}
-                    onCorrect={onCorrect}
-                    onDiscount={onDiscount}
-                    onLiquidate={() => onAskLiquidate(roll)}
-                  />
-                </motion.li>
+                  index={index + 1}
+                  roll={roll}
+                  pricePerKg={pricePerKg}
+                  busy={pending === `roll:${roll.id}`}
+                  onCorrect={onCorrect}
+                  onDarDeBaja={onDarDeBaja}
+                  onBajaCommitted={onBajaCommitted}
+                />
               ))}
             </AnimatePresence>
           </ul>
@@ -610,134 +560,190 @@ function MeasureCard({
   );
 }
 
+function weightInputValue(weightKg: number): string {
+  return new Intl.NumberFormat("es-CO", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(weightKg);
+}
+
 function RollTile({
   index,
   roll,
   pricePerKg,
-  open,
   busy,
-  onToggle,
   onCorrect,
-  onDiscount,
-  onLiquidate,
+  onDarDeBaja,
+  onBajaCommitted,
 }: {
   index: number;
   roll: PrecutRoll;
   pricePerKg: number;
-  open: boolean;
   busy: boolean;
-  onToggle: () => void;
-  onCorrect: (rollId: string, weightKg: number) => void;
-  onDiscount: (rollId: string, usedKg: number) => void;
-  onLiquidate: () => void;
+  onCorrect: (rollId: string, weightKg: number) => Promise<boolean | void>;
+  onDarDeBaja: (roll: PrecutRoll) => Promise<PrecutLiquidation | null>;
+  onBajaCommitted: (rollId: string, liquidation: PrecutLiquidation) => void;
 }) {
-  const [nextWeight, setNextWeight] = React.useState("");
-  const [used, setUsed] = React.useState("");
+  const reduceMotion = useReducedMotion();
+  const [editing, setEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState("");
+  const [phase, setPhase] = React.useState<"idle" | "underline" | "leave">("idle");
+  const requestRef = React.useRef<Promise<PrecutLiquidation | null> | null>(null);
+  const liquidationRef = React.useRef<PrecutLiquidation | null>(null);
+  const finishedRef = React.useRef(false);
+  const underlineHandledRef = React.useRef(false);
+  const commitRef = React.useRef(onBajaCommitted);
+  React.useEffect(() => {
+    commitRef.current = onBajaCommitted;
+  }, [onBajaCommitted]);
   const capital = rollCapital(roll.weightKg, pricePerKg);
-  const usedKg = parseKgInput(used);
-  const leaving = usedKg != null && usedKg > 0 ? rollCapital(Math.min(usedKg, roll.weightKg), pricePerKg) : 0;
+  const retiring = phase !== "idle";
+
+  React.useEffect(() => {
+    if (phase !== "leave") return;
+    const timer = window.setTimeout(() => {
+      const liquidation = liquidationRef.current;
+      if (!liquidation || finishedRef.current) return;
+      finishedRef.current = true;
+      commitRef.current(roll.id, liquidation);
+    }, 1520);
+    return () => window.clearTimeout(timer);
+  }, [phase, roll.id]);
+
+  function beginBaja() {
+    if (phase !== "idle" || busy) return;
+    setEditing(false);
+    underlineHandledRef.current = false;
+    finishedRef.current = false;
+    requestRef.current = onDarDeBaja(roll);
+    if (reduceMotion) {
+      void requestRef.current.then((liquidation) => {
+        if (liquidation) onBajaCommitted(roll.id, liquidation);
+      });
+      return;
+    }
+    setPhase("underline");
+  }
+
+  async function afterUnderline() {
+    const liquidation = await requestRef.current;
+    if (!liquidation) {
+      setPhase("idle");
+      underlineHandledRef.current = false;
+      return;
+    }
+    liquidationRef.current = liquidation;
+    setPhase("leave");
+  }
 
   return (
-    <div
-      className={cn(
-        "overflow-hidden rounded-xl border bg-background transition-colors",
-        open ? "border-primary/40 shadow-sm" : "border-border"
-      )}
+    <motion.li
+      layout
+      initial={{ opacity: 0, height: "auto" }}
+      animate={
+        phase === "leave"
+          ? { opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }
+          : { opacity: 1, height: "auto" }
+      }
+      transition={
+        phase === "leave"
+          ? {
+              opacity: { duration: 1.05, ease: "easeInOut", delay: 0.12 },
+              height: { duration: 0.9, ease: "easeInOut", delay: 0.55 },
+            }
+          : { duration: 0.22 }
+      }
+      className="overflow-hidden"
     >
-      <button
-        type="button"
-        onClick={onToggle}
-        className="flex w-full items-center gap-3 px-3 py-3 text-left"
-        aria-expanded={open}
+      <div
+        className={cn(
+          "rounded-xl border bg-background",
+          retiring ? "border-foreground/25" : "border-border"
+        )}
       >
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
-          {index}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-lg font-semibold leading-none tracking-tight">
-            {formatKg(roll.weightKg)}
+        <div className="flex items-start gap-3 px-3 py-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
+            {index}
           </span>
-          <span className="mt-1 block text-xs text-muted-foreground">
-            {pricePerKg > 0 ? formatCop(capital) : "Capital pendiente del valor del kilo"}
-          </span>
-        </span>
-      </button>
-      <AnimatePresence initial={false}>
-        {open ? (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            className="overflow-hidden"
-          >
-            <div className="space-y-3 border-t border-border px-3 py-3">
-              <form
-                className="flex gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const weightKg = parseKgInput(nextWeight);
-                  if (weightKg == null || weightKg <= 0) {
-                    toast.error("Escribe el peso correcto.");
-                    return;
-                  }
-                  onCorrect(roll.id, weightKg);
-                  setNextWeight("");
+          <div className="relative min-w-0 flex-1 py-0.5">
+            <span className="block text-lg font-semibold leading-none tracking-tight">
+              {formatKg(roll.weightKg)}
+            </span>
+            <span className="mt-1 block text-xs text-muted-foreground">
+              {pricePerKg > 0 ? formatCop(capital) : "Capital pendiente del valor del kilo"}
+            </span>
+            {retiring ? (
+              <motion.span
+                aria-hidden
+                className="absolute -bottom-1 left-0 h-0.5 w-full origin-left rounded-full bg-foreground"
+                initial={{ scaleX: 0 }}
+                animate={{ scaleX: 1 }}
+                transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+                onAnimationComplete={() => {
+                  if (underlineHandledRef.current) return;
+                  underlineHandledRef.current = true;
+                  void afterUnderline();
                 }}
-              >
+              />
+            ) : null}
+          </div>
+          <div className="flex shrink-0 flex-col gap-1 sm:flex-row">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={retiring || busy}
+              onClick={() => {
+                setDraft(weightInputValue(roll.weightKg));
+                setEditing((open) => !open);
+              }}
+            >
+              <Pencil className="size-3.5" aria-hidden />
+              Editar producto
+            </Button>
+            <Button type="button" variant="ghost" size="sm" disabled={retiring || busy} onClick={beginBaja}>
+              Dar de baja
+            </Button>
+          </div>
+        </div>
+        <AnimatePresence initial={false}>
+          {editing && !retiring ? (
+            <motion.form
+              key="edit"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              className="overflow-hidden"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const weightKg = parseKgInput(draft);
+                if (weightKg == null || weightKg <= 0) {
+                  toast.error("Escribe el peso del rollo.");
+                  return;
+                }
+                const saved = await onCorrect(roll.id, weightKg);
+                if (saved === false) return;
+                setEditing(false);
+              }}
+            >
+              <div className="flex gap-2 border-t border-border px-3 py-3">
                 <Input
                   inputMode="decimal"
-                  aria-label="Corregir peso del rollo"
-                  placeholder="Corregir peso"
-                  value={nextWeight}
+                  aria-label="Peso del producto"
+                  value={draft}
                   disabled={busy}
-                  onChange={(event) => setNextWeight(event.target.value)}
+                  onChange={(event) => setDraft(event.target.value)}
+                  autoFocus
                 />
-                <Button type="submit" variant="outline" size="sm" disabled={busy}>
+                <Button type="submit" size="sm" disabled={busy}>
                   Guardar
                 </Button>
-              </form>
-              <form
-                className="space-y-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const parsed = parseKgInput(used);
-                  if (parsed == null || parsed <= 0) {
-                    toast.error("Escribe cuántos kilos salen.");
-                    return;
-                  }
-                  onDiscount(roll.id, parsed);
-                  setUsed("");
-                }}
-              >
-                <div className="flex gap-2">
-                  <Input
-                    inputMode="decimal"
-                    aria-label="Kilos que salen del rollo"
-                    placeholder="Kilos que salen"
-                    value={used}
-                    disabled={busy}
-                    onChange={(event) => setUsed(event.target.value)}
-                  />
-                  <Button type="submit" size="sm" disabled={busy}>
-                    <Minus className="size-4" aria-hidden />
-                    Descontar
-                  </Button>
-                </div>
-                {leaving > 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    Sale {formatCop(leaving)} de capital
-                    {usedKg != null && usedKg >= roll.weightKg ? " y se liquida el rollo." : "."}
-                  </p>
-                ) : null}
-              </form>
-              <Button type="button" variant="ghost" size="sm" className="w-full" disabled={busy} onClick={onLiquidate}>
-                Liquidar el rollo completo
-              </Button>
-            </div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
-    </div>
+              </div>
+            </motion.form>
+          ) : null}
+        </AnimatePresence>
+      </div>
+    </motion.li>
   );
 }
 
@@ -757,8 +763,8 @@ function Liquidations({
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <div>
-          <CardTitle className="text-base">Liquidados recientes</CardTitle>
-          <CardDescription>Si liquidaste un rollo por error, puedes devolverlo.</CardDescription>
+          <CardTitle className="text-base">Dados de baja recientes</CardTitle>
+          <CardDescription>Si diste de baja un rollo por error, puedes devolverlo.</CardDescription>
         </div>
         <Button type="button" variant="outline" size="sm" onClick={() => setOpen((value) => !value)}>
           {open ? "Ocultar" : `Ver ${items.length}`}
