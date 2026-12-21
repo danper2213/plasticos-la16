@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
 import {
   dashboardChatConfigError,
   isDashboardChatConfigured,
 } from "@/lib/dashboard-chat/chat-config";
+import { dashboardChatBodySchema } from "@/lib/dashboard-chat/chat-request";
 import { answerDashboardChat } from "@/lib/dashboard-chat/gemini-chat";
 import { normalizePageContext } from "@/lib/dashboard-chat/page-context";
 import { requireAdminApi } from "@/lib/dashboard-chat/require-admin-api";
@@ -14,13 +14,6 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const HISTORY_LIMIT = 20;
-
-const bodySchema = z.object({
-  threadId: z.string().uuid().optional(),
-  message: z.string().trim().min(1).max(4000),
-  path: z.string().max(200).optional(),
-  search: z.string().max(300).optional(),
-});
 
 function mapMessages(
   rows: Array<{ id: string; role: string; content: string; created_at: string }> | null,
@@ -105,7 +98,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
   }
 
-  const parsed = bodySchema.safeParse(json);
+  const parsed = dashboardChatBodySchema.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json({ error: "Mensaje no válido" }, { status: 400 });
   }

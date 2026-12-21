@@ -110,7 +110,7 @@ export function DashboardChatPanel() {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          threadId: state.threadId,
+          ...(state.threadId ? { threadId: state.threadId } : {}),
           message,
           path: pathname,
           search: searchParams.toString(),
