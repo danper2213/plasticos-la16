@@ -5,6 +5,7 @@ import { Sidebar, type UserRole } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { DashboardFooter } from "@/components/layout/dashboard-footer";
 import { NavigationGuardProvider } from "@/components/layout/navigation-guard";
+import { DashboardChatPanel } from "@/components/dashboard/dashboard-chat-panel";
 import { cn } from "@/lib/utils";
 
 interface DashboardShellProps {
@@ -38,6 +39,11 @@ export function DashboardShell({ userRole, userEmail, children }: DashboardShell
           <DashboardFooter />
         </main>
       </div>
+      {userRole === "admin" ? (
+        <React.Suspense fallback={null}>
+          <DashboardChatPanel />
+        </React.Suspense>
+      ) : null}
       </div>
     </NavigationGuardProvider>
   );
