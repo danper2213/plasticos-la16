@@ -16,8 +16,7 @@ export default defineAgent({
     sandbox: true,
   },
   hosting: {
-    // Agregar el host público del panel cuando exista, p. ej. "panel.ejemplo.com".
-    egressDomains: [],
+    egressDomains: ["plasticos-la16.vercel.app"],
     secretNames: ["PLASTICOS_TOOLS_URL", "PLASTICOS_AGENT_TOOL_SECRET"],
   },
 });
