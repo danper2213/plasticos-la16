@@ -1,18 +1,19 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  collectAgentReply,
-  continueAgentSession,
-  getAgentStreamStartIndex,
-  isDashboardAgentConfigured,
-  startAgentSession,
-} from "@/lib/dashboard-chat/agent-client";
-import { buildAgentUserMessage, normalizePageContext } from "@/lib/dashboard-chat/page-context";
+  dashboardChatConfigError,
+  isDashboardChatConfigured,
+} from "@/lib/dashboard-chat/chat-config";
+import { answerDashboardChat } from "@/lib/dashboard-chat/gemini-chat";
+import { normalizePageContext } from "@/lib/dashboard-chat/page-context";
 import { requireAdminApi } from "@/lib/dashboard-chat/require-admin-api";
 import { checkRateLimit } from "@/lib/rate-limit";
+import type { DashboardChatMessage } from "@/lib/dashboard-chat/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
+
+const HISTORY_LIMIT = 20;
 
 const bodySchema = z.object({
   threadId: z.string().uuid().optional(),
@@ -20,6 +21,19 @@ const bodySchema = z.object({
   path: z.string().max(200).optional(),
   search: z.string().max(300).optional(),
 });
+
+function mapMessages(
+  rows: Array<{ id: string; role: string; content: string; created_at: string }> | null,
+): DashboardChatMessage[] {
+  return (rows ?? [])
+    .filter((row) => row.role === "user" || row.role === "assistant")
+    .map((row) => ({
+      id: row.id,
+      role: row.role as DashboardChatMessage["role"],
+      content: row.content,
+      createdAt: row.created_at,
+    }));
+}
 
 export async function GET() {
   const gate = await requireAdminApi();
@@ -42,7 +56,8 @@ export async function GET() {
 
   if (!data) {
     return NextResponse.json({
-      configured: isDashboardAgentConfigured(),
+      configured: isDashboardChatConfigured(),
+      configError: dashboardChatConfigError(),
       thread: null,
       messages: [],
     });
@@ -59,14 +74,10 @@ export async function GET() {
   }
 
   return NextResponse.json({
-    configured: isDashboardAgentConfigured(),
+    configured: isDashboardChatConfigured(),
+    configError: dashboardChatConfigError(),
     thread: { id: data.id, title: data.title, updatedAt: data.updated_at },
-    messages: (messagesRes.data ?? []).map((row) => ({
-      id: row.id,
-      role: row.role,
-      content: row.content,
-      createdAt: row.created_at,
-    })),
+    messages: mapMessages(messagesRes.data),
   });
 }
 
@@ -82,14 +93,9 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!isDashboardAgentConfigured()) {
-    return NextResponse.json(
-      {
-        error:
-          "El agente de Cursor todavía no está conectado. Configurá CURSOR_AGENT_URL en el servidor.",
-      },
-      { status: 503 },
-    );
+  const configError = dashboardChatConfigError();
+  if (configError) {
+    return NextResponse.json({ error: configError }, { status: 503 });
   }
 
   let json: unknown;
@@ -108,21 +114,14 @@ export async function POST(request: Request) {
     path: parsed.data.path,
     search: parsed.data.search,
   });
-  const agentMessage = buildAgentUserMessage({
-    question: parsed.data.message,
-    page,
-    adminEmail: gate.auth.user.email ?? null,
-  });
 
   const supabase = gate.auth.supabase;
   let threadId = parsed.data.threadId ?? null;
-  let sessionId: string | null = null;
-  let continuationToken: string | null = null;
 
   if (threadId) {
     const { data: thread, error } = await supabase
       .from("dashboard_chat_threads")
-      .select("id, agent_session_id, continuation_token")
+      .select("id")
       .eq("id", threadId)
       .eq("user_id", gate.auth.user.id)
       .maybeSingle();
@@ -132,8 +131,6 @@ export async function POST(request: Request) {
     if (!thread) {
       return NextResponse.json({ error: "No se encontró el hilo" }, { status: 404 });
     }
-    sessionId = thread.agent_session_id;
-    continuationToken = thread.continuation_token;
   } else {
     const { data: created, error } = await supabase
       .from("dashboard_chat_threads")
@@ -161,35 +158,30 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: userMessageError.message }, { status: 500 });
   }
 
-  try {
-    let startIndex = 0;
-    const session =
-      sessionId && continuationToken
-        ? await (async () => {
-            startIndex = await getAgentStreamStartIndex(sessionId as string);
-            try {
-              return await continueAgentSession({
-                sessionId: sessionId as string,
-                continuationToken: continuationToken as string,
-                message: agentMessage,
-              });
-            } catch (error) {
-              if (!(error instanceof Error) || error.message !== "SESSION_STALE") throw error;
-              startIndex = 0;
-              return startAgentSession(agentMessage);
-            }
-          })()
-        : await startAgentSession(agentMessage);
+  const historyRes = await supabase
+    .from("dashboard_chat_messages")
+    .select("id, role, content, created_at")
+    .eq("thread_id", threadId)
+    .order("created_at", { ascending: false })
+    .limit(HISTORY_LIMIT);
 
-    const reply = await collectAgentReply(session.sessionId, startIndex);
+  if (historyRes.error) {
+    return NextResponse.json({ error: historyRes.error.message }, { status: 500 });
+  }
+
+  const history = mapMessages([...(historyRes.data ?? [])].reverse());
+
+  try {
+    const reply = await answerDashboardChat({
+      messages: history,
+      page,
+      adminEmail: gate.auth.user.email ?? null,
+      adminUserId: gate.auth.user.id,
+    });
 
     await supabase
       .from("dashboard_chat_threads")
-      .update({
-        agent_session_id: session.sessionId,
-        continuation_token: session.continuationToken,
-        updated_at: new Date().toISOString(),
-      })
+      .update({ updated_at: new Date().toISOString() })
       .eq("id", threadId)
       .eq("user_id", gate.auth.user.id);
 
@@ -221,7 +213,7 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     const message =
-      error instanceof Error ? error.message : "El agente no pudo responder.";
+      error instanceof Error ? error.message : "El chat no pudo responder.";
     return NextResponse.json({ error: message, threadId }, { status: 502 });
   }
 }

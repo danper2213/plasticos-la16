@@ -16,7 +16,7 @@ import {
 
 const querySchema = z.object({
   query: z.string().trim().max(120).optional().default(""),
-  limit: z.number().int().min(1).max(25).optional().default(10),
+  limit: z.coerce.number().int().min(1).max(25).optional().default(10),
 });
 
 const idSchema = z.object({
@@ -26,13 +26,17 @@ const idSchema = z.object({
 const payablesSchema = z.object({
   query: z.string().trim().max(120).optional().default(""),
   status: z.enum(["pending", "paid", "all"]).optional().default("pending"),
-  overdueOnly: z.boolean().optional().default(false),
-  limit: z.number().int().min(1).max(40).optional().default(15),
+  overdueOnly: z
+    .union([z.boolean(), z.enum(["true", "false", "1", "0"])])
+    .optional()
+    .default(false)
+    .transform((value) => value === true || value === "true" || value === "1"),
+  limit: z.coerce.number().int().min(1).max(40).optional().default(15),
 });
 
 const memoryListSchema = z.object({
   query: z.string().trim().max(120).optional().default(""),
-  limit: z.number().int().min(1).max(40).optional().default(20),
+  limit: z.coerce.number().int().min(1).max(40).optional().default(20),
 });
 
 const aliasSchema = z.object({
@@ -481,6 +485,7 @@ async function saveBusinessAlias(input: unknown): Promise<ToolResult> {
 export async function runDashboardChatTool(
   tool: string,
   input: unknown,
+  actor?: { userId: string },
 ): Promise<ToolResult> {
   if (!isDashboardChatToolName(tool)) {
     throw new Error(`Herramienta desconocida: ${tool}`);
@@ -494,7 +499,14 @@ export async function runDashboardChatTool(
     get_payable: getPayable,
     get_dashboard_summary: async () => getDashboardSummary(),
     list_business_memory: listBusinessMemory,
-    save_business_alias: saveBusinessAlias,
+    save_business_alias: (value) => {
+      const record =
+        value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+      return saveBusinessAlias({
+        ...record,
+        createdBy: actor?.userId ?? record.createdBy,
+      });
+    },
   };
   return runners[tool](input ?? {});
 }

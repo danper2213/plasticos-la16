@@ -58,6 +58,7 @@ export function DashboardChatPanel() {
       .then(async (response) => {
         const payload = (await response.json()) as {
           configured?: boolean;
+          configError?: string | null;
           thread?: { id: string } | null;
           messages?: DashboardChatMessage[];
           error?: string;
@@ -69,6 +70,9 @@ export function DashboardChatPanel() {
           threadId: payload.thread?.id ?? null,
           messages: payload.messages ?? [],
         });
+        if (payload.configured === false && payload.configError) {
+          setError(payload.configError);
+        }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -188,8 +192,8 @@ export function DashboardChatPanel() {
 
               {!loading && !state.configured ? (
                 <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-foreground">
-                  El agente de Cursor todavía no está conectado. Cuando esté desplegado, este
-                  chat va a consultar el panel.
+                  El chat todavía no está configurado en el servidor. Hace falta
+                  GEMINI_API_KEY y SUPABASE_SERVICE_ROLE_KEY.
                 </p>
               ) : null}
 
@@ -205,6 +209,7 @@ export function DashboardChatPanel() {
                         key={item}
                         type="button"
                         className="rounded-full border border-border bg-background px-3 py-1 text-xs text-foreground hover:bg-muted"
+                        disabled={sending || !state.configured}
                         onClick={() => void send(item)}
                       >
                         {item}
@@ -264,7 +269,7 @@ export function DashboardChatPanel() {
                     }
                   }}
                 />
-                <Button type="submit" size="icon" disabled={sending || !draft.trim()} aria-label="Enviar">
+                <Button type="submit" size="icon" disabled={sending || !state.configured || !draft.trim()} aria-label="Enviar">
                   <Send className="size-4" />
                 </Button>
               </div>
